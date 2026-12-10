@@ -1,0 +1,6 @@
+{
+  "name": "AiNawyin",
+  "description": "Kho AI miễn phí — video, code, hình ảnh, nhạc, mô hình AI và Chat AI tích hợp tuyển chọn bởi nawyin.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
