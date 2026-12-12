@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Clapperboard,
   Download,
   LogIn,
   LogOut,
@@ -10,10 +11,12 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { APP_VERSION } from '../shared/logic';
 
 export type AppRoute =
   | '/'
   | '/chat-ai'
+  | '/tao-video-ai'
   | '/models'
   | '/thu-vien-anh'
   | '/thu-vien-video'
@@ -25,6 +28,7 @@ interface NavbarProps {
   currentPath: AppRoute;
   onNavigate: (path: AppRoute, hash?: string) => void;
   onOpenInstall: () => void;
+  onOpenUpdate?: () => void;
   isPWAInstalled: boolean;
 }
 
@@ -32,6 +36,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   currentPath,
   onNavigate,
   onOpenInstall,
+  onOpenUpdate,
   isPWAInstalled,
 }) => {
   const { user, logout, isAdmin, pendingMediaCount } = useAuth();
@@ -46,28 +51,38 @@ export const Navbar: React.FC<NavbarProps> = ({
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#07070c]/85 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-5">
         {/* Brand */}
-        <a
-          href="/"
-          onClick={(e) => {
-            e.preventDefault();
-            handleLink('/', 'top');
-          }}
-          className="flex shrink-0 items-center gap-2 whitespace-nowrap"
-        >
-          <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full ring-1 ring-fuchsia-500/50">
-            <img
-              src="/images/nawyin-avatar.svg"
-              alt="AiNawyin"
-              className="h-full w-full object-cover"
-            />
-          </span>
-          <span className="text-[15px] font-bold tracking-tight text-white">AiNawyin</span>
-        </a>
+        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              handleLink('/', 'top');
+            }}
+            className="flex items-center gap-2"
+          >
+            <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full ring-1 ring-fuchsia-500/50">
+              <img
+                src="/images/nawyin-avatar.svg"
+                alt="AiNawyin"
+                className="h-full w-full object-cover"
+              />
+            </span>
+            <span className="text-[15px] font-bold tracking-tight text-white">AiNawyin</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => (onOpenUpdate ? onOpenUpdate() : handleLink('/', 'top'))}
+            title="Xem thông tin phiên bản AINAWYIN 2.0"
+            className="rounded-md border border-fuchsia-500/40 bg-fuchsia-500/20 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-300 transition hover:bg-fuchsia-500/30"
+          >
+            {APP_VERSION}
+          </button>
+        </div>
 
         {/* Primary Navigation */}
         <nav
           aria-label="Điều hướng chính"
-          className="hidden lg:flex items-center gap-2 xl:gap-2.5 text-[12.5px] font-medium text-slate-300"
+          className="hidden lg:flex items-center gap-1.5 xl:gap-2.5 text-[12px] font-medium text-slate-300"
         >
           <a
             href="/#ai-tao-video"
@@ -123,6 +138,21 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <MessageSquare className="h-3.5 w-3.5" />
             <span>Chat AI</span>
+          </a>
+          <a
+            href="/tao-video-ai"
+            onClick={(e) => {
+              e.preventDefault();
+              handleLink('/tao-video-ai');
+            }}
+            className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border px-2 py-1 transition-colors ${
+              currentPath === '/tao-video-ai'
+                ? 'border-purple-500/50 bg-purple-500/25 text-white'
+                : 'border-purple-500/30 bg-purple-500/10 text-purple-200 hover:bg-purple-500/20 hover:text-white'
+            }`}
+          >
+            <Clapperboard className="h-3.5 w-3.5" />
+            <span>Tạo video AI</span>
           </a>
           <a
             href="/models"
@@ -263,7 +293,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 e.preventDefault();
                 handleLink('/', 'chu-so-huu');
               }}
-              className="hidden xl:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-white/15 bg-white/[0.04] py-1 pl-1 pr-2.5 text-xs font-medium text-slate-200 transition hover:bg-white/10"
+              className="hidden 2xl:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-white/15 bg-white/[0.04] py-1 pl-1 pr-2.5 text-xs font-medium text-slate-200 transition hover:bg-white/10"
             >
               <img
                 src="/images/nawyin-avatar.svg"
@@ -321,10 +351,18 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => handleLink('/chat-ai')}
-              className="col-span-2 flex items-center justify-center gap-2 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/15 px-3 py-2.5 font-semibold text-fuchsia-200"
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/15 px-3 py-2.5 font-semibold text-fuchsia-200"
             >
               <MessageSquare className="h-4 w-4" />
-              <span>Chat AI (Trò chuyện &amp; Tạo ảnh)</span>
+              <span>Chat AI</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleLink('/tao-video-ai')}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-purple-500/40 bg-purple-500/20 px-3 py-2.5 font-semibold text-purple-100"
+            >
+              <Clapperboard className="h-4 w-4" />
+              <span>Tạo video AI</span>
             </button>
             <button
               type="button"

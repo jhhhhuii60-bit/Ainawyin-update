@@ -1,4 +1,4 @@
-import type { AIModelItem, ToolCategoryId, ToolItem } from './types';
+import type { AIModelItem, ToolCategoryId, ToolItem } from './types.ts';
 
 export interface CategorySectionMeta {
   id: ToolCategoryId;

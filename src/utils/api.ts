@@ -1,3 +1,5 @@
+import { auth } from '../lib/firebase';
+
 const USER_TOKEN_KEY = 'ainawyin_user_token';
 const ADMIN_TOKEN_KEY = 'ainawyin_admin_token';
 
@@ -40,12 +42,24 @@ export async function apiFetch<T = unknown>(
   options: RequestInit = {}
 ): Promise<T> {
   const headers = new Headers(options.headers || {});
-  const userToken = getStoredUserToken();
-  const adminToken = getStoredAdminToken();
 
-  if (userToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${userToken}`);
+  if (!headers.has('Authorization')) {
+    const fbUser = auth.currentUser;
+    if (fbUser) {
+      try {
+        const idToken = await fbUser.getIdToken();
+        headers.set('Authorization', `Bearer ${idToken}`);
+      } catch {
+        const legacy = getStoredUserToken();
+        if (legacy) headers.set('Authorization', `Bearer ${legacy}`);
+      }
+    } else {
+      const legacy = getStoredUserToken();
+      if (legacy) headers.set('Authorization', `Bearer ${legacy}`);
+    }
   }
+
+  const adminToken = getStoredAdminToken();
   if (adminToken && !headers.has('X-Admin-Token')) {
     headers.set('X-Admin-Token', adminToken);
   }

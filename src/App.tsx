@@ -1,22 +1,31 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Wrench } from 'lucide-react';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  loadSystemNoticesFromFirestore,
+  markUpdateSeenInFirestore,
+} from './lib/firestoreService';
 import { INITIAL_MODELS, INITIAL_TOOLS } from './shared/catalogData';
-import type { AIModelItem, ToolItem } from './shared/types';
+import type { AIModelItem, SystemNoticeConfig, ToolItem } from './shared/types';
 import { apiFetch } from './utils/api';
 import { AdminPage } from './components/AdminPage';
 import { AuthPages } from './components/AuthPages';
 import { ChatAIPage } from './components/ChatAIPage';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { GalleryPage } from './components/GalleryPage';
 import { HomePage } from './components/HomePage';
 import { ModelsPage } from './components/ModelsPage';
 import { Navbar, type AppRoute } from './components/Navbar';
 import { PWAInstallModal } from './components/PWAInstallModal';
+import { ToastProvider, useToast } from './components/ToastContext';
 import { UpdateModal } from './components/UpdateModal';
+import { VideoAIPage } from './components/VideoAIPage';
 
 const VALID_ROUTES: AppRoute[] = [
   '/',
   '/chat-ai',
+  '/tao-video-ai',
   '/models',
   '/thu-vien-anh',
   '/thu-vien-video',
@@ -32,27 +41,33 @@ function normalizeRoute(pathname: string): AppRoute {
   return '/';
 }
 
-const UPDATE_DISMISSED_KEY = 'ainawyin_update_15_seen';
+const UPDATE_DISMISSED_KEY = 'ainawyin_update_20_seen';
+const FEATURE_TOAST_SESSION_KEY = 'ainawyin_toast_20_shown';
 
-function AppShell() {
-  const { user, likedToolIds, setLikedToolIds } = useAuth();
+interface AppShellProps {
+  currentPath: AppRoute;
+  navigate: (path: AppRoute, hash?: string) => void;
+}
+
+function AppShell({ currentPath, navigate }: AppShellProps) {
+  const { user, firebaseUser, likedToolIds, setLikedToolIds } = useAuth();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { notify } = useToast();
 
-  const [currentPath, setCurrentPath] = useState<AppRoute>(() =>
-    normalizeRoute(window.location.pathname)
-  );
   const [tools, setTools] = useState<ToolItem[]>(INITIAL_TOOLS);
   const [models, setModels] = useState<AIModelItem[]>(INITIAL_MODELS);
+  const [systemNotices, setSystemNotices] = useState<SystemNoticeConfig | null>(null);
   const [showUpdatePopup, setShowUpdatePopup] = useState<boolean>(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') return false;
     try {
-      return sessionStorage.getItem(UPDATE_DISMISSED_KEY) !== '1';
+      return localStorage.getItem(UPDATE_DISMISSED_KEY) !== '1';
     } catch {
       return true;
     }
   });
   const [showInstallModal, setShowInstallModal] = useState(false);
+  const toastFiredRef = useRef(false);
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -68,44 +83,62 @@ function AppShell() {
     }
   }, []);
 
+  const loadNotices = useCallback(async () => {
+    try {
+      const [apiRes, fsRes] = await Promise.all([
+        apiFetch<{ notices?: SystemNoticeConfig }>('/api/system/notices').catch(() => ({
+          notices: undefined,
+        })),
+        loadSystemNoticesFromFirestore().catch(() => null),
+      ]);
+      const notice = apiRes.notices || fsRes;
+      if (notice) {
+        setSystemNotices(notice);
+      }
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
   useEffect(() => {
     void loadCatalog();
-  }, [loadCatalog]);
+    void loadNotices();
+  }, [loadCatalog, loadNotices]);
 
   useEffect(() => {
-    const onPopState = () => {
-      setCurrentPath(normalizeRoute(window.location.pathname));
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  const navigate = useCallback((path: AppRoute, hash?: string) => {
-    const targetUrl = hash ? `${path}#${hash}` : path;
-    if (window.location.pathname + window.location.hash !== targetUrl) {
-      window.history.pushState({}, '', targetUrl);
+    if (toastFiredRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') return;
+    try {
+      if (sessionStorage.getItem(FEATURE_TOAST_SESSION_KEY) === '1') return;
+      sessionStorage.setItem(FEATURE_TOAST_SESSION_KEY, '1');
+    } catch {
+      // ignore
     }
-    setCurrentPath(path);
-
-    if (hash) {
-      setTimeout(() => {
-        if (hash === 'top') {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        } else {
-          document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth' });
-        }
-      }, 60);
-    } else {
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    }
-  }, []);
+    toastFiredRef.current = true;
+    const timer = window.setTimeout(() => {
+      notify({
+        kind: 'feature',
+        title: 'Tính năng mới 2.0 đã kích hoạt',
+        message:
+          'Bạn có thể đính kèm ảnh/video/tài liệu khi tạo ảnh hoặc thử ngay mục Tạo video AI.',
+        actionLabel: 'Mở Tạo video AI',
+        actionRoute: '/tao-video-ai',
+        durationMs: 7000,
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [notify]);
 
   const closeUpdateModal = () => {
     setShowUpdatePopup(false);
     try {
-      sessionStorage.setItem(UPDATE_DISMISSED_KEY, '1');
+      localStorage.setItem(UPDATE_DISMISSED_KEY, '1');
     } catch {
       // ignore
+    }
+    if (firebaseUser?.emailVerified) {
+      void markUpdateSeenInFirestore(firebaseUser.uid).catch(() => {});
     }
   };
 
@@ -154,8 +187,24 @@ function AppShell() {
         currentPath={currentPath}
         onNavigate={navigate}
         onOpenInstall={() => void handleOpenInstall()}
+        onOpenUpdate={() => setShowUpdatePopup(true)}
         isPWAInstalled={isInstalled}
       />
+
+      {systemNotices?.maintenanceMode && (
+        <div
+          role="status"
+          className="border-b border-amber-500/35 bg-amber-500/15 px-4 py-2 text-center text-xs font-medium text-amber-200"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Wrench className="h-3.5 w-3.5 text-amber-300" />
+            <span>
+              {systemNotices.maintenanceMessage ||
+                'Hệ thống đang trong quá trình bảo trì nâng cấp định kỳ.'}
+            </span>
+          </span>
+        </div>
+      )}
 
       {currentPath === '/' && (
         <HomePage
@@ -169,6 +218,8 @@ function AppShell() {
 
       {currentPath === '/chat-ai' && <ChatAIPage onNavigate={navigate} />}
 
+      {currentPath === '/tao-video-ai' && <VideoAIPage onNavigate={navigate} />}
+
       {currentPath === '/models' && <ModelsPage models={models} onNavigate={navigate} />}
 
       {currentPath === '/thu-vien-anh' && <GalleryPage type="image" onNavigate={navigate} />}
@@ -180,7 +231,11 @@ function AppShell() {
       {currentPath === '/dang-ky' && <AuthPages mode="register" onNavigate={navigate} />}
 
       {currentPath === '/admin' && (
-        <AdminPage onNavigate={navigate} onCatalogUpdated={loadCatalog} />
+        <AdminPage
+          onNavigate={navigate}
+          onCatalogUpdated={loadCatalog}
+          onNoticesUpdated={loadNotices}
+        />
       )}
 
       <UpdateModal
@@ -188,7 +243,7 @@ function AppShell() {
         onClose={closeUpdateModal}
         onGoRegister={() => navigate('/dang-ky')}
         onGoChatAI={() => navigate('/chat-ai')}
-        onGoGallery={() => navigate('/thu-vien-anh')}
+        onGoVideoAI={() => navigate('/tao-video-ai')}
       />
 
       <PWAInstallModal
@@ -203,9 +258,45 @@ function AppShell() {
 }
 
 export default function App() {
+  const [currentPath, setCurrentPath] = useState<AppRoute>(() =>
+    normalizeRoute(window.location.pathname)
+  );
+
+  useEffect(() => {
+    const onPopState = () => {
+      setCurrentPath(normalizeRoute(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigate = useCallback((path: AppRoute, hash?: string) => {
+    const targetUrl = hash ? `${path}#${hash}` : path;
+    if (window.location.pathname + window.location.hash !== targetUrl) {
+      window.history.pushState({}, '', targetUrl);
+    }
+    setCurrentPath(path);
+
+    if (hash) {
+      setTimeout(() => {
+        if (hash === 'top') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth' });
+        }
+      }, 60);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
   return (
-    <AuthProvider>
-      <AppShell />
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <ToastProvider onNavigate={navigate}>
+          <AppShell currentPath={currentPath} navigate={navigate} />
+        </ToastProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

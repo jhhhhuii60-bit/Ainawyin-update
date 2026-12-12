@@ -14,11 +14,16 @@ import {
   ThumbsUp,
 } from 'lucide-react';
 import { CATEGORY_SECTIONS, TIPS_LIST } from '../shared/catalogData';
-import { countToolsByCategory, filterAndSortTools } from '../shared/logic';
+import {
+  countToolsByCategory,
+  filterAndSortTools,
+  getToolFreeTierStatus,
+} from '../shared/logic';
 import type { ToolFilterKey, ToolItem, ToolSortKey } from '../shared/types';
 import { apiFetch } from '../utils/api';
 import type { AppRoute } from './Navbar';
 import { ToolCard } from './ToolCard';
+import { ToolDetailModal } from './ToolDetailModal';
 
 interface HomePageProps {
   tools: ToolItem[];
@@ -45,6 +50,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ToolFilterKey>('all');
   const [sort, setSort] = useState<ToolSortKey>('recommended');
+  const [selectedToolId, setSelectedToolId] = useState<string | null>(null);
 
   const [sugName, setSugName] = useState('');
   const [sugCategory, setSugCategory] = useState('AI tạo video');
@@ -73,12 +79,16 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const likedSet = useMemo(() => new Set(likedIds), [likedIds]);
   const categoryCounts = useMemo(() => countToolsByCategory(tools), [tools]);
+  const selectedTool = useMemo(
+    () => (selectedToolId ? tools.find((t) => t.id === selectedToolId) ?? null : null),
+    [tools, selectedToolId]
+  );
 
   const filterCounts = useMemo(() => {
     return {
       all: tools.length,
-      free: tools.filter((t) => t.badges.includes('Miễn phí hoàn toàn')).length,
-      openSource: tools.filter((t) => t.badges.includes('Mã nguồn mở')).length,
+      free: tools.filter((t) => getToolFreeTierStatus(t) === 'Miễn phí hoàn toàn').length,
+      openSource: tools.filter((t) => getToolFreeTierStatus(t) === 'Mã nguồn mở').length,
       noSignup: tools.filter((t) => t.badges.includes('Không cần đăng ký')).length,
       liked: tools.filter((t) => likedSet.has(t.id)).length,
     };
@@ -163,6 +173,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                 Tuyển chọn bởi <strong className="font-semibold text-white">nawyin</strong>
               </span>
               <span aria-hidden="true" className="text-slate-500">·</span>
+              <span className="font-bold text-fuchsia-300">AINAWYIN 2.0</span>
+              <span aria-hidden="true" className="text-slate-500">·</span>
               <span>Cập nhật tháng 12/2026</span>
             </a>
 
@@ -205,7 +217,18 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
 
             <p className="mt-4 text-xs text-slate-400">
-              Cần xem từng mô hình?{' '}
+              Dùng thử công cụ tích hợp:{' '}
+              <a
+                href="/tao-video-ai"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('/tao-video-ai');
+                }}
+                className="font-medium text-fuchsia-300 underline decoration-fuchsia-400/40 underline-offset-4 hover:text-fuchsia-200"
+              >
+                Tạo video AI
+              </a>
+              <span className="mx-2 text-slate-600">·</span>
               <a
                 href="/models"
                 onClick={(e) => {
@@ -429,6 +452,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                       liked={likedSet.has(tool.id)}
                       onToggleLike={onToggleLike}
                       onTrackVisit={onTrackVisit}
+                      onSelectTool={(item) => setSelectedToolId(item.id)}
                     />
                   ))}
                 </div>
@@ -755,6 +779,18 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </li>
                 <li>
                   <a
+                    href="/tao-video-ai"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onNavigate('/tao-video-ai');
+                    }}
+                    className="text-purple-300 hover:text-purple-200"
+                  >
+                    Tạo video AI
+                  </a>
+                </li>
+                <li>
+                  <a
                     href="/models"
                     onClick={(e) => {
                       e.preventDefault();
@@ -841,6 +877,14 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         </div>
       </footer>
+
+      <ToolDetailModal
+        tool={selectedTool}
+        liked={selectedTool ? likedSet.has(selectedTool.id) : false}
+        onClose={() => setSelectedToolId(null)}
+        onToggleLike={onToggleLike}
+        onTrackVisit={onTrackVisit}
+      />
     </main>
   );
 };

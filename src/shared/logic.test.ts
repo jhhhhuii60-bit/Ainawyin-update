@@ -1,18 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  APP_VERSION,
   CHAT_MODEL_OPTIONS,
   DAILY_CHAT_LIMIT,
   DAILY_IMAGE_LIMIT,
+  DAILY_VIDEO_LIMIT,
+  FREE_TIER_OPTIONS,
   IMAGE_MODEL_OPTIONS,
+  VIDEO_FIXED_DURATION_SECONDS,
+  VIDEO_FIXED_RESOLUTION,
+  VIDEO_MODEL_OPTIONS,
+  VIDEO_QUOTA_EXHAUSTED_MESSAGE,
+  buildConversationTitle,
   classifyAttachmentKind,
   computeDailyQuota,
   countToolsByCategory,
   detectImageIntent,
   filterAndSortTools,
   formatFileSize,
+  getTimeUntilNextResetUtc7,
   getTodayDateKey,
+  getToolFreeTierStatus,
   isTextLikeFile,
+  normalizeVideoAspectRatio,
+  resolveImageGenerationPrompt,
+  sanitizeProsConsList,
+  syncToolBadges,
+  validateAndNormalizeToolInput,
 } from './logic';
 import type { ToolItem } from './types';
 
@@ -22,21 +37,29 @@ test('getTodayDateKey formats Vietnam UTC+7 date correctly', () => {
   assert.equal(getTodayDateKey(d), '2026-12-10');
 });
 
-test('computeDailyQuota tracks 30/day chat limit and 15/day image limit independently', () => {
-  const chatUsage = { '2026-12-09': 30 };
+test('computeDailyQuota tracks 25/day chat limit and 10/day image limit independently', () => {
+  assert.equal(DAILY_CHAT_LIMIT, 25);
+  assert.equal(DAILY_IMAGE_LIMIT, 10);
+
+  const chatUsage = { '2026-12-09': 25 };
   const chatExhausted = computeDailyQuota(chatUsage, '2026-12-09', DAILY_CHAT_LIMIT);
   assert.equal(chatExhausted.remaining, 0);
-  assert.equal(chatExhausted.used, 30);
-  assert.equal(chatExhausted.limit, 30);
+  assert.equal(chatExhausted.used, 25);
+  assert.equal(chatExhausted.limit, 25);
 
-  const imageUsage = { '2026-12-09': 11 };
+  const imageUsage = { '2026-12-09': 7 };
   const imageActive = computeDailyQuota(imageUsage, '2026-12-09', DAILY_IMAGE_LIMIT);
-  assert.equal(imageActive.remaining, 4);
-  assert.equal(imageActive.used, 11);
-  assert.equal(imageActive.limit, 15);
+  assert.equal(imageActive.remaining, 3);
+  assert.equal(imageActive.used, 7);
+  assert.equal(imageActive.limit, 10);
+
+  const imageExhausted = computeDailyQuota({ '2026-12-09': 10 }, '2026-12-09', DAILY_IMAGE_LIMIT);
+  assert.equal(imageExhausted.remaining, 0);
+  assert.equal(imageExhausted.used, 10);
+  assert.equal(imageExhausted.limit, 10);
 
   const nextDay = computeDailyQuota(chatUsage, '2026-12-10', DAILY_CHAT_LIMIT);
-  assert.equal(nextDay.remaining, 30);
+  assert.equal(nextDay.remaining, 25);
   assert.equal(nextDay.used, 0);
 });
 
@@ -59,6 +82,14 @@ test('detectImageIntent redirects genuine image creation prompts without hijacki
   assert.equal(detectImageIntent('Tạo code HTML cho trang web').isImageRequest, false);
   assert.equal(detectImageIntent('Phân tích bức ảnh này giúp tôi').isImageRequest, false);
   assert.ok(IMAGE_MODEL_OPTIONS.some((m) => m.id.startsWith('openrouter:')));
+  assert.ok(IMAGE_MODEL_OPTIONS.some((m) => m.id.startsWith('hf:')));
+
+  assert.equal(resolveImageGenerationPrompt('  Mèo phi hành gia  ', ['ref.png']), 'Mèo phi hành gia');
+  assert.equal(
+    resolveImageGenerationPrompt('   ', ['style.png', 'clip.mp4']),
+    'Tạo hình ảnh lấy cảm hứng từ nội dung tệp đính kèm: style.png, clip.mp4'
+  );
+  assert.equal(resolveImageGenerationPrompt('', []), '');
 });
 
 test('filterAndSortTools filters by badge, search, liked set, and sorts alphabetically', () => {
@@ -138,3 +169,164 @@ test('attachment helpers classify images, videos, text files, and sizes correctl
   assert.ok(CHAT_MODEL_OPTIONS.some((m) => m.id.startsWith('groq:')));
   assert.ok(CHAT_MODEL_OPTIONS.some((m) => m.id.startsWith('openrouter:')));
 });
+
+test('AINAWYIN 2.0 video limits, UTC+7 countdown, and conversation helpers', () => {
+  assert.equal(APP_VERSION, '2.0');
+  assert.equal(VIDEO_FIXED_DURATION_SECONDS, 5);
+  assert.equal(VIDEO_FIXED_RESOLUTION, '480p');
+  assert.equal(DAILY_VIDEO_LIMIT, 5);
+  assert.equal(
+    VIDEO_QUOTA_EXHAUSTED_MESSAGE,
+    'Bạn đã sử dụng hết 5 lượt tạo video hôm nay. Vui lòng quay lại vào ngày mai.'
+  );
+  assert.ok(VIDEO_MODEL_OPTIONS.length >= 4);
+
+  const videoQuota = computeDailyQuota({ '2026-12-10': 5 }, '2026-12-10', DAILY_VIDEO_LIMIT);
+  assert.equal(videoQuota.remaining, 0);
+  assert.equal(videoQuota.limit, 5);
+
+  assert.equal(normalizeVideoAspectRatio('9:16'), '9:16');
+  assert.equal(normalizeVideoAspectRatio('1:1'), '1:1');
+  assert.equal(normalizeVideoAspectRatio('4:3'), '16:9');
+
+  // 2026-12-10T15:30:00Z = 22:30 UTC+7 -> 1 hour 30 minutes until 00:00 UTC+7
+  const reset = getTimeUntilNextResetUtc7(new Date('2026-12-10T15:30:00.000Z'));
+  assert.equal(reset.hours, 1);
+  assert.equal(reset.minutes, 30);
+
+  assert.equal(buildConversationTitle('  '), 'Cuộc trò chuyện mới');
+  assert.equal(buildConversationTitle('Giải thích React Server Components'), 'Giải thích React Server Components');
+});
+
+test('AINAWYIN 2.0 tool management validation, 3 free-tier statuses, and pros/cons sanitization', () => {
+  assert.equal(FREE_TIER_OPTIONS.length, 3);
+  assert.deepEqual(
+    FREE_TIER_OPTIONS.map((o) => o.value),
+    ['Miễn phí hoàn toàn', 'Mã nguồn mở', 'Miễn phí có giới hạn']
+  );
+
+  // Never auto-assign free-tier status when omitted
+  const missingStatus = validateAndNormalizeToolInput({
+    name: 'Test Tool',
+    url: 'https://example.com',
+    category: 'ai-tao-video',
+  });
+  assert.equal(missingStatus.ok, false);
+
+  const invalidStatus = validateAndNormalizeToolInput({
+    name: 'Test Tool',
+    url: 'https://example.com',
+    freeTierStatus: 'Gói linh tinh',
+  });
+  assert.equal(invalidStatus.ok, false);
+
+  const valid = validateAndNormalizeToolInput(
+    {
+      name: '  ComfyUI Studio  ',
+      provider: '  Comfy Org ',
+      url: 'https://www.comfy.org/app',
+      logoUrl: 'https://www.comfy.org/logo.png',
+      category: 'ai-tao-hinh-anh',
+      description: 'Tạo ảnh theo workflow node',
+      freeTierStatus: 'Mã nguồn mở',
+      pros: ['  Tùy biến cao ', '', 'Tùy biến cao', 'Chạy cục bộ miễn phí'],
+      cons: [' Cần GPU mạnh ', '  '],
+      featured: true,
+    },
+    ['Không cần đăng ký']
+  );
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.data.name, 'ComfyUI Studio');
+    assert.equal(valid.data.domain, 'comfy.org');
+    assert.equal(valid.data.logoUrl, 'https://www.comfy.org/logo.png');
+    assert.equal(valid.data.freeTierStatus, 'Mã nguồn mở');
+    assert.deepEqual(valid.data.badges, ['Mã nguồn mở', 'Không cần đăng ký']);
+    assert.deepEqual(valid.data.pros, ['Tùy biến cao', 'Chạy cục bộ miễn phí']);
+    assert.deepEqual(valid.data.cons, ['Cần GPU mạnh']);
+    assert.equal(valid.data.featured, true);
+  }
+
+  assert.equal(
+    getToolFreeTierStatus({ badges: ['Miễn phí có giới hạn', 'Không cần đăng ký'] }),
+    'Miễn phí có giới hạn'
+  );
+  assert.equal(
+    getToolFreeTierStatus({ freeTierStatus: 'Miễn phí hoàn toàn', badges: ['Miễn phí có giới hạn'] }),
+    'Miễn phí hoàn toàn'
+  );
+  assert.equal(getToolFreeTierStatus({ badges: ['Không cần đăng ký'] }), null);
+
+  assert.deepEqual(syncToolBadges('Miễn phí hoàn toàn', ['Mã nguồn mở', 'Không cần đăng ký']), [
+    'Miễn phí hoàn toàn',
+    'Không cần đăng ký',
+  ]);
+  assert.deepEqual(sanitizeProsConsList(['  A  ', 'a', 'B']), ['A', 'B']);
+});
+
+test('Pollinations AI and Experiential Labs models are registered across chat, image, and video catalogs', () => {
+  const pollChat = CHAT_MODEL_OPTIONS.filter((m) => m.id.startsWith('pollinations:'));
+  const xplChat = CHAT_MODEL_OPTIONS.filter((m) => m.id.startsWith('xpl:'));
+  assert.ok(pollChat.length >= 40, `Expected >=40 Pollinations chat models, got ${pollChat.length}`);
+  assert.ok(xplChat.length >= 250, `Expected >=250 Experiential Labs chat models, got ${xplChat.length}`);
+  assert.ok(pollChat.some((m) => m.id === 'pollinations:openai/gpt-5.4-nano'));
+  assert.ok(xplChat.some((m) => m.id === 'xpl:aion-2.0'));
+
+  const pollImg = IMAGE_MODEL_OPTIONS.filter((m) => m.id.startsWith('pollinations:'));
+  const xplImg = IMAGE_MODEL_OPTIONS.filter((m) => m.id.startsWith('xpl:'));
+  assert.equal(pollImg.length, 16);
+  assert.equal(xplImg.length, 16);
+  assert.ok(pollImg.some((m) => m.id === 'pollinations:black-forest-labs/flux.1-schnell'));
+  assert.ok(xplImg.some((m) => m.id === 'xpl:grok-imagine-image'));
+
+  const xplVideo = VIDEO_MODEL_OPTIONS.filter((m) => m.id.startsWith('xpl:'));
+  assert.equal(xplVideo.length, 6);
+  assert.ok(xplVideo.some((m) => m.id === 'xpl:veo-3.1-generate-preview'));
+  assert.ok(xplVideo.some((m) => m.id === 'xpl:grok-imagine-video-1.5'));
+
+  const bansosChat = CHAT_MODEL_OPTIONS.filter((m) => m.id.startsWith('bansos:'));
+  const numesChat = CHAT_MODEL_OPTIONS.filter((m) => m.id.startsWith('numes:'));
+  assert.equal(bansosChat.length, 10);
+  assert.equal(numesChat.length, 316);
+  assert.ok(bansosChat.some((m) => m.id === 'bansos:gemini-4-carbon'));
+  assert.ok(bansosChat.some((m) => m.id === 'bansos:claude-fable-5.2'));
+  assert.ok(numesChat.some((m) => m.id === 'numes:deepseek/deepseek-v4.1-flash:free'));
+  assert.ok(numesChat.some((m) => m.id === 'numes:amazon/ergo-1.0:free'));
+
+  const anyChat = CHAT_MODEL_OPTIONS.filter((m) => m.id.startsWith('anymodel:'));
+  const fmChat = CHAT_MODEL_OPTIONS.filter((m) => m.id.startsWith('freemodel:'));
+  const fluxChat = CHAT_MODEL_OPTIONS.filter((m) => m.id.startsWith('llmflux:'));
+  const aimlChat = CHAT_MODEL_OPTIONS.filter((m) => m.id.startsWith('aiml:'));
+  assert.equal(anyChat.length, 91);
+  assert.equal(fmChat.length, 6);
+  assert.equal(fluxChat.length, 48);
+  assert.equal(aimlChat.length, 365);
+  assert.ok(anyChat.some((m) => m.id === 'anymodel:am/free'));
+  assert.ok(fmChat.some((m) => m.id === 'freemodel:gpt-6-luna'));
+  assert.ok(fluxChat.some((m) => m.id === 'llmflux:auto'));
+  assert.ok(aimlChat.some((m) => m.id === 'aiml:openai/gpt-6.3-astra'));
+
+  const anyImg = IMAGE_MODEL_OPTIONS.filter((m) => m.id.startsWith('anymodel:'));
+  const fmImg = IMAGE_MODEL_OPTIONS.filter((m) => m.id.startsWith('freemodel:'));
+  const aimlImg = IMAGE_MODEL_OPTIONS.filter((m) => m.id.startsWith('aiml:'));
+  assert.equal(anyImg.length, 20);
+  assert.equal(fmImg.length, 1);
+  assert.equal(aimlImg.length, 130);
+  assert.ok(anyImg.some((m) => m.id === 'anymodel:am/flux.2-klein-4b'));
+  assert.ok(anyImg.some((m) => m.id === 'anymodel:xai/grok-imagine-image'));
+  assert.ok(fmImg.some((m) => m.id === 'freemodel:sunburst-2.5'));
+
+  const anyVid = VIDEO_MODEL_OPTIONS.filter((m) => m.id.startsWith('anymodel:'));
+  const aimlVid = VIDEO_MODEL_OPTIONS.filter((m) => m.id.startsWith('aiml:'));
+  assert.equal(anyVid.length, 14);
+  assert.equal(aimlVid.length, 206);
+  assert.ok(anyVid.some((m) => m.id === 'anymodel:xai/grok-imagine-video'));
+  assert.ok(anyVid.some((m) => m.id === 'anymodel:anymedia/kling-3.0'));
+
+  // Ensure no duplicate IDs in any catalog
+  assert.equal(new Set(CHAT_MODEL_OPTIONS.map((m) => m.id)).size, CHAT_MODEL_OPTIONS.length);
+  assert.equal(new Set(IMAGE_MODEL_OPTIONS.map((m) => m.id)).size, IMAGE_MODEL_OPTIONS.length);
+  assert.equal(new Set(VIDEO_MODEL_OPTIONS.map((m) => m.id)).size, VIDEO_MODEL_OPTIONS.length);
+});
+
+
